@@ -31,7 +31,7 @@ Available in two forms:
 
 ## Option 1 — Quick Start (Windows Portable `.exe`)
 
-1. Download `AntigravityLimits-Portable.zip` from [Releases](https://github.com/brasspounder/antigravity-limits/releases).
+1. Download `AntigravityLimits-Portable.zip` from [Releases](https://github.com/brasspounder/antigravity-limits-portable/releases).
 2. Extract **`AntigravityLimits-Portable`** to a user-writable directory (for example `C:\Apps\AntigravityLimits-Portable\`). Avoid `Program Files`.
 3. Double-click **`AntigravityFullExit.exe`**.
    - On first run, an `Antigravity (Full Exit)` shortcut is created on your Desktop using the embedded icon.
@@ -57,8 +57,8 @@ AntigravityFullExit.exe --smoke-test        Instantiate the UI offscreen and exi
 Prerequisites: Windows 10/11 (x64), Python 3.12+ (`python` in `PATH`), installed Google Antigravity IDE.
 
 ```powershell
-git clone https://github.com/brasspounder/antigravity-limits.git
-cd antigravity-limits
+git clone https://github.com/brasspounder/antigravity-limits-portable.git
+cd antigravity-limits-portable
 
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt

@@ -31,7 +31,7 @@
 
 ## Вариант 1 — Быстрый старт (Windows Portable `.exe`)
 
-1. Скачайте `AntigravityLimits-Portable.zip` из раздела [Releases](https://github.com/brasspounder/antigravity-limits/releases).
+1. Скачайте `AntigravityLimits-Portable.zip` из раздела [Releases](https://github.com/brasspounder/antigravity-limits-portable/releases).
 2. Распакуйте папку **`AntigravityLimits-Portable`** в каталог с правами записи (например, `C:\Apps\AntigravityLimits-Portable\`). Не кладите в `Program Files`.
 3. Запустите **`AntigravityFullExit.exe`** двойным кликом:
    - при первом запуске создастся ярлык `Antigravity (Full Exit)` на рабочем столе с родной иконкой;
@@ -57,8 +57,8 @@ AntigravityFullExit.exe --smoke-test        Запустить offscreen-про�
 Требования: Windows 10/11 (x64), Python 3.12+ (`python` в `PATH`), установленный Google Antigravity IDE.
 
 ```powershell
-git clone https://github.com/brasspounder/antigravity-limits.git
-cd antigravity-limits
+git clone https://github.com/brasspounder/antigravity-limits-portable.git
+cd antigravity-limits-portable
 
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
