@@ -1,0 +1,26 @@
+# Build outputs & portable runtime data
+dist/
+build/
+build_*/
+build_src/
+build_src_*/
+data/
+*.spec
+*.log
+*.zip
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Secrets / account files (safety guard)
+credential.dpapi
+oauth_client.json
+slots.json
+last_active_backup.dpapi
+pending_tx.json
+shortcut_state.json
+switch.lock
+overlay.shutdown
+slot-*/
