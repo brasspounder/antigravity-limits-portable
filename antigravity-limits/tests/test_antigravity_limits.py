@@ -690,7 +690,15 @@ class TestI18nAndSettingsMenu(unittest.TestCase):
         self.assertEqual(panel.cards[2].title_lbl.text(), "My Custom Slot")
         self.assertIn("cache", panel.cards[1].row_gw.eta_lbl.text())
         self.assertIn("local LS", panel.footer_lbl.text())
-        self.assertEqual(badge.lbl.text(), "AG 0 acc")
+        self.assertEqual(badge.height(), ui.BADGE_HEIGHT)
+        self.assertGreaterEqual(badge.width(), ui.BADGE_MIN_WIDTH)
+        self.assertEqual(badge.display_text, "--")
+        self.assertEqual(badge.summary_text, "AG 0 acc")
+        self.assertIn("AG 0 acc", badge.toolTip())
+
+        badge.update_summary({"badge_state": "free", "signed_count": 4, "free_count": 4, "active_pct": 98}, lang="en")
+        self.assertEqual(badge.display_text, "98%")
+        self.assertIn("AG 4/4 · 98%", badge.toolTip())
 
         # Switch to RU
         panel.update_view(statuses, summary, now, refreshing=False, switching=False, display_mode="used", lang="ru")
@@ -698,7 +706,9 @@ class TestI18nAndSettingsMenu(unittest.TestCase):
         self.assertEqual(panel.title_lbl.text(), "Лимиты Antigravity")
         self.assertEqual(panel.cards[1].title_lbl.text(), "Antigravity (основной)")
         self.assertIn("кэш", panel.cards[1].row_gw.eta_lbl.text())
-        self.assertEqual(badge.lbl.text(), "AG 0 акк")
+        self.assertEqual(badge.summary_text, "AG 0 акк")
+        self.assertEqual(badge.display_text, "--")
+        self.assertIn("AG 0 акк", badge.toolTip())
 
         # Relay footer text still renders if DIRECT_LAUNCH_MODE is explicitly disabled
         with patch.object(ui, "DIRECT_LAUNCH_MODE", False):

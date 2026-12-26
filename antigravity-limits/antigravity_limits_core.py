@@ -42,8 +42,9 @@ DEFAULT_REFRESH_INTERVAL_SEC = 900
 DEFAULT_INACTIVE_REFRESH_INTERVAL_SEC = 1800
 PLAN_TYPE_CACHE_TTL_SEC = 86400.0
 DEFAULT_SWITCH_LOCK_TTL_SEC = 35.0
-DEFAULT_X_OFFSET_FROM_RIGHT = 188
-DEFAULT_Y_OFFSET_FROM_TOP = 6
+DEFAULT_X_OFFSET_FROM_RIGHT = 314
+DEFAULT_Y_OFFSET_FROM_TOP = 19
+_LEGACY_DEFAULT_BADGE_POSITIONS = {(188, 6), (278, 19), (278, 21), (314, 21)}
 DEFAULT_RELAY_API_PORT = 8585
 DEFAULT_RELAY_PROXY_PORT = 8586
 DEFAULT_PROXY_URL = f"http://127.0.0.1:{DEFAULT_RELAY_PROXY_PORT}"
@@ -1041,10 +1042,11 @@ class SlotStore:
             xr = ui.get("x_offset_from_right")
             yt = ui.get("y_offset_from_top")
             dm = ui.get("display_mode")
-            if isinstance(xr, int) and not isinstance(xr, bool) and 40 <= xr <= 2000:
-                merged["ui"]["x_offset_from_right"] = xr
-            if isinstance(yt, int) and not isinstance(yt, bool) and 0 <= yt <= 600:
-                merged["ui"]["y_offset_from_top"] = yt
+            if (xr, yt) not in _LEGACY_DEFAULT_BADGE_POSITIONS:
+                if isinstance(xr, int) and not isinstance(xr, bool) and 40 <= xr <= 2000:
+                    merged["ui"]["x_offset_from_right"] = xr
+                if isinstance(yt, int) and not isinstance(yt, bool) and 0 <= yt <= 600:
+                    merged["ui"]["y_offset_from_top"] = yt
             if dm in ("remaining", "used"):
                 merged["ui"]["display_mode"] = dm
             merged["ui"]["language"] = normalize_language(str(ui.get("language") or DEFAULT_LANGUAGE))

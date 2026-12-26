@@ -24,8 +24,8 @@ DIR_PATH = os.path.dirname(os.path.abspath(__file__))
 if DIR_PATH not in sys.path:
     sys.path.insert(0, DIR_PATH)
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -1084,6 +1084,10 @@ class LoginWorker(QThread):
 # UI Windows
 # ---------------------------------------------------------------------------
 
+BADGE_HEIGHT = 16
+BADGE_MIN_WIDTH = 28
+
+
 class BadgeWindow(QWidget):
     clicked = Signal()
     dragMoved = Signal(int, int)
@@ -1105,20 +1109,29 @@ class BadgeWindow(QWidget):
         self._did_drag = False
         self._hwnd = 0
         self._lang = DEFAULT_LANGUAGE
+        self._summary_text = "AG —/5"
+        self._display_text = "--"
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(9, 4, 10, 4)
-        layout.setSpacing(6)
+        self._font = QFont("Segoe UI")
+        self._font.setPixelSize(11)
+        self._font.setWeight(QFont.DemiBold)
 
-        self.dot = StatusDot(7)
-        self.lbl = QLabel("AG —/5")
-        self.lbl.setStyleSheet(
-            f"color: {COLOR_TEXT}; font-family: 'Segoe UI'; font-size: 11px; font-weight: 600; background: transparent;"
-        )
-        layout.addWidget(self.dot)
-        layout.addWidget(self.lbl)
-        self.adjustSize()
+        self._sync_size()
         self.setToolTip(tr(self._lang, "badge_tooltip"))
+
+    @property
+    def summary_text(self) -> str:
+        return self._summary_text
+
+    @property
+    def display_text(self) -> str:
+        return self._display_text
+
+    def _sync_size(self) -> None:
+        fm = QFontMetrics(self._font)
+        w = max(BADGE_MIN_WIDTH, fm.horizontalAdvance(self._display_text) + 10)
+        if self.width() != w or self.height() != BADGE_HEIGHT:
+            self.setFixedSize(w, BADGE_HEIGHT)
 
     def ensure_native_style(self) -> int:
         if not self._hwnd:
@@ -1128,34 +1141,42 @@ class BadgeWindow(QWidget):
 
     def update_summary(self, summary: dict[str, Any], loading: bool = False, lang: str = DEFAULT_LANGUAGE) -> None:
         self._lang = normalize_language(lang)
-        self.setToolTip(tr(self._lang, "badge_tooltip"))
-        self.dot.set_color(state_color(summary["badge_state"]))
         signed = summary["signed_count"]
         free = summary["free_count"]
         pct = summary["active_pct"]
         if loading and signed == 0:
             txt = "AG …"
+            disp = "…"
         elif pct is not None:
             txt = f"AG {free}/{signed} · {pct}%"
+            disp = f"{pct}%"
         elif signed > 0:
             txt = f"AG {free}/{signed}"
+            disp = "--"
         else:
             txt = tr(self._lang, "badge_empty")
-        self.lbl.setText(txt)
-        self.adjustSize()
+            disp = "--"
+        self._summary_text = txt
+        self._display_text = disp
+        self._sync_size()
+        self.setToolTip(f"{txt} — {tr(self._lang, 'badge_tooltip')}")
         self.update()
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        rect = self.rect().adjusted(1, 1, -1, -1)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
         path = QPainterPath()
-        path.addRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0)
-        bg = QColor(36, 36, 42, 232) if self._hover else QColor(24, 24, 28, 212)
-        border = QColor(255, 255, 255, 58) if self._hover else QColor(255, 255, 255, 34)
+        path.addRoundedRect(rect, 3.5, 3.5)
+        bg = QColor(38, 38, 44, 250) if self._hover else QColor(22, 22, 26, 242)
+        border = QColor(255, 214, 10, 140) if self._hover else QColor(255, 255, 255, 65)
         p.fillPath(path, bg)
-        p.setPen(QPen(border, 1))
+        p.setPen(QPen(border, 1.0))
         p.drawPath(path)
+        p.setFont(self._font)
+        p.setPen(QColor(COLOR_YELLOW))
+        p.drawText(self.rect(), Qt.AlignCenter, self._display_text)
 
     def enterEvent(self, _event) -> None:
         self._hover = True
