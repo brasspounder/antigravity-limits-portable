@@ -79,6 +79,7 @@ from window_tracker import (
     physical_to_logical,
     raise_topmost_keep_geom,
     release_mutex,
+    set_foreground_window,
     terminate_antigravity_processes,
 )
 
@@ -1104,6 +1105,7 @@ class BadgeWindow(QWidget):
         self.setCursor(Qt.PointingHandCursor)
 
         self._hover = False
+        self._menu_open = False
         self._press_pos: QPoint | None = None
         self._dragging = False
         self._did_drag = False
@@ -1118,6 +1120,10 @@ class BadgeWindow(QWidget):
 
         self._sync_size()
         self.setToolTip(tr(self._lang, "badge_tooltip"))
+
+    @property
+    def is_menu_open(self) -> bool:
+        return self._menu_open
 
     @property
     def summary_text(self) -> str:
@@ -1190,7 +1196,15 @@ class BadgeWindow(QWidget):
             self._dragging = bool(event.modifiers() & Qt.ShiftModifier)
             event.accept()
         elif event.button() == Qt.RightButton:
-            menu = QMenu(self)
+            event.accept()
+
+    def _open_context_menu(self, global_pos: QPoint) -> None:
+        if self._menu_open:
+            return
+        self._menu_open = True
+        menu = QMenu(None)
+        try:
+            menu.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
             menu.setStyleSheet(
                 "QMenu { background: #26262b; color: #f5f5f7; border: 1px solid rgba(255,255,255,0.14); "
                 "border-radius: 8px; padding: 4px; font-size: 12px; }"
@@ -1202,7 +1216,16 @@ class BadgeWindow(QWidget):
             a_rst = menu.addAction(tr(self._lang, "menu_reset_pos"))
             menu.addSeparator()
             a_quit = menu.addAction(tr(self._lang, "menu_quit"))
-            chosen = menu.exec(event.globalPosition().toPoint())
+            anchor = QPoint(global_pos.x(), self.frameGeometry().bottom() + 18)
+
+            def _focus_menu() -> None:
+                if menu.isVisible():
+                    set_foreground_window(int(menu.winId()))
+                    menu.activateWindow()
+                    menu.raise_()
+
+            QTimer.singleShot(0, _focus_menu)
+            chosen = menu.exec(anchor)
             if chosen == a_open:
                 self.clicked.emit()
             elif chosen == a_ref:
@@ -1211,6 +1234,9 @@ class BadgeWindow(QWidget):
                 self.resetPosRequested.emit()
             elif chosen == a_quit:
                 self.quitRequested.emit()
+        finally:
+            menu.deleteLater()
+            self._menu_open = False
 
     def mouseMoveEvent(self, event) -> None:
         if self._press_pos is not None and self._dragging:
@@ -1232,6 +1258,10 @@ class BadgeWindow(QWidget):
             self._dragging = False
             self._did_drag = False
             event.accept()
+        elif event.button() == Qt.RightButton:
+            event.accept()
+            pos = event.globalPosition().toPoint()
+            QTimer.singleShot(0, lambda p=pos: self._open_context_menu(p))
 
 
 class LimitsPanel(QWidget):
@@ -1698,7 +1728,9 @@ class OverlayController:
         own = {self.badge.ensure_native_style()}
         if self._panel_open:
             own.add(self.panel.ensure_native_style())
-        if not self._panel_open and is_region_occluded(hwnd, b_rect, own, target_pids=pids):
+        popup_open = self.badge.is_menu_open or QApplication.activePopupWidget() is not None
+        ignore_pids = set(pids) | {os.getpid()}
+        if not self._panel_open and not popup_open and is_region_occluded(hwnd, b_rect, own, target_pids=ignore_pids):
             self.badge.hide()
             return
 

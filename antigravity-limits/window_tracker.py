@@ -111,6 +111,9 @@ user32.GetWindowThreadProcessId.restype = wt.DWORD
 user32.GetForegroundWindow.argtypes = []
 user32.GetForegroundWindow.restype = wt.HWND
 
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.SetForegroundWindow.restype = wt.BOOL
+
 user32.GetWindow.argtypes = [wt.HWND, wt.UINT]
 user32.GetWindow.restype = wt.HWND
 
@@ -433,6 +436,15 @@ def raise_topmost_keep_geom(hwnd: int) -> None:
     if not hwnd:
         return
     user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+
+def set_foreground_window(hwnd: int) -> bool:
+    if not hwnd:
+        return False
+    try:
+        return bool(user32.SetForegroundWindow(hwnd))
+    except Exception:
+        return False
 
 
 def apply_overlay_exstyle(hwnd: int) -> None:
