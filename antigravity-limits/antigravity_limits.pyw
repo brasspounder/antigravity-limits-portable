@@ -1113,7 +1113,7 @@ class BadgeWindow(QWidget):
         self._display_text = "--"
 
         self._font = QFont("Segoe UI")
-        self._font.setPixelSize(11)
+        self._font.setPointSizeF(9.6)
         self._font.setWeight(QFont.DemiBold)
 
         self._sync_size()
@@ -1166,14 +1166,11 @@ class BadgeWindow(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
-        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        rect = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
         path = QPainterPath()
         path.addRoundedRect(rect, 3.5, 3.5)
         bg = QColor(38, 38, 44, 250) if self._hover else QColor(22, 22, 26, 242)
-        border = QColor(255, 214, 10, 140) if self._hover else QColor(255, 255, 255, 65)
         p.fillPath(path, bg)
-        p.setPen(QPen(border, 1.0))
-        p.drawPath(path)
         p.setFont(self._font)
         p.setPen(QColor(COLOR_YELLOW))
         p.drawText(self.rect(), Qt.AlignCenter, self._display_text)
