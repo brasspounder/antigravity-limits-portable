@@ -1042,10 +1042,12 @@ class SlotStore:
             xr = ui.get("x_offset_from_right")
             yt = ui.get("y_offset_from_top")
             dm = ui.get("display_mode")
-            if (xr, yt) not in _LEGACY_DEFAULT_BADGE_POSITIONS:
-                if isinstance(xr, int) and not isinstance(xr, bool) and 40 <= xr <= 2000:
+            xr_ok = isinstance(xr, int) and not isinstance(xr, bool)
+            yt_ok = isinstance(yt, int) and not isinstance(yt, bool)
+            if not (xr_ok and yt_ok and (xr, yt) in _LEGACY_DEFAULT_BADGE_POSITIONS):
+                if xr_ok and 40 <= xr <= 2000:
                     merged["ui"]["x_offset_from_right"] = xr
-                if isinstance(yt, int) and not isinstance(yt, bool) and 0 <= yt <= 600:
+                if yt_ok and 0 <= yt <= 600:
                     merged["ui"]["y_offset_from_top"] = yt
             if dm in ("remaining", "used"):
                 merged["ui"]["display_mode"] = dm

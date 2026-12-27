@@ -1216,7 +1216,7 @@ class BadgeWindow(QWidget):
             a_rst = menu.addAction(tr(self._lang, "menu_reset_pos"))
             menu.addSeparator()
             a_quit = menu.addAction(tr(self._lang, "menu_quit"))
-            anchor = QPoint(global_pos.x(), self.frameGeometry().bottom() + 18)
+            anchor = QPoint(global_pos.x(), self.frameGeometry().bottom() + 24)
 
             def _focus_menu() -> None:
                 if menu.isVisible():
@@ -1611,10 +1611,10 @@ class OverlayController:
         scr = QGuiApplication.screenAt(b_geo.center()) or QGuiApplication.primaryScreen()
         avail = scr.availableGeometry() if scr else QRect(0, 0, 1280, 720)
         x = b_geo.right() - self.panel.width()
-        y = b_geo.bottom() + 8
+        y = b_geo.bottom() + 24
         x = max(avail.left() + 8, min(x, avail.right() - self.panel.width() - 8))
         if y + self.panel.height() > avail.bottom() - 8:
-            y = max(avail.top() + 8, b_geo.top() - self.panel.height() - 8)
+            y = max(avail.top() + 8, b_geo.top() - self.panel.height() - 24)
         self.panel.move(x, y)
 
     def toggle_panel(self) -> None:
@@ -1680,7 +1680,16 @@ class OverlayController:
         self.ui_cfg["x_offset_from_right"] = max(40, min(2000, self._drag_start_offset[0] - self._drag_accum[0]))
         self.ui_cfg["y_offset_from_top"] = max(0, min(600, self._drag_start_offset[1] + self._drag_accum[1]))
         if self.args.standalone:
-            self.badge.move(self.badge.x() + dx, self.badge.y() + dy)
+            nx = self.badge.x() + dx
+            ny = self.badge.y() + dy
+            screen = QGuiApplication.screenAt(QPoint(nx, ny)) or QGuiApplication.primaryScreen()
+            if screen is not None:
+                avail = screen.availableGeometry()
+                max_x = max(avail.left(), avail.right() - self.badge.width() + 1)
+                max_y = max(avail.top(), avail.bottom() - self.badge.height() + 1)
+                nx = max(avail.left(), min(max_x, nx))
+                ny = max(avail.top(), min(max_y, ny))
+            self.badge.move(nx, ny)
 
     def _on_badge_drag_end(self) -> None:
         self._drag_start_offset = None
