@@ -755,6 +755,66 @@ class TestI18nAndSettingsMenu(unittest.TestCase):
                 self.assertEqual(st2.note, "кэш (локальный режим)")
                 self.assertEqual(core.translate_backend_message(st2.note, "en"), "cached (local mode)")
 
+    def test_unified_credential_target_read_write_delete(self) -> None:
+        unified_blob = json.dumps({
+            "token": {"access_token": "u1", "refresh_token": "refresh_token_unified_123"},
+            "auth_method": "consumer",
+            "unified": True,
+            "id_token_email": "u@example.com",
+        }).encode("utf-8")
+        legacy_blob = json.dumps({
+            "token": {"access_token": "l1", "refresh_token": "refresh_token_legacy_123"},
+            "auth_method": "consumer",
+            "id_token_email": "l@example.com",
+        }).encode("utf-8")
+
+        store_map: dict[str, bytes] = {
+            core.CRED_TARGET: legacy_blob,
+            core.CRED_TARGET_UNIFIED: unified_blob,
+        }
+        writes: list[tuple[str, str, bytes]] = []
+        deletes: list[str] = []
+
+        def fake_read(t: str) -> bytes | None:
+            return store_map.get(t)
+
+        def fake_write(b: bytes, t: str, u: str, p: int = core.CRED_PERSIST_LOCAL_MACHINE) -> None:
+            writes.append((t, u, b))
+            store_map[t] = b
+
+        def fake_delete(t: str) -> bool:
+            deletes.append(t)
+            return store_map.pop(t, None) is not None
+
+        with (
+            patch.object(core, "_cred_read_single", side_effect=fake_read),
+            patch.object(core, "_cred_write_single", side_effect=fake_write),
+            patch.object(core, "_cred_delete_single", side_effect=fake_delete),
+        ):
+            self.assertEqual(core.read_credential(), unified_blob)
+            self.assertEqual(core.read_credential(core.CRED_TARGET), legacy_blob)
+            core.write_credential(legacy_blob)
+            self.assertEqual(writes[-1], (core.CRED_TARGET_UNIFIED, core.CRED_USERNAME_UNIFIED, legacy_blob))
+            self.assertTrue(core.delete_credential())
+            self.assertEqual(deletes, [core.CRED_TARGET_UNIFIED, core.CRED_TARGET])
+            self.assertIsNone(core.read_credential())
+            self.assertFalse(core.delete_credential())
+            core.write_credential(unified_blob)
+            self.assertEqual(writes[-1], (core.CRED_TARGET_UNIFIED, core.CRED_USERNAME_UNIFIED, unified_blob))
+            store_map.clear()
+            core.write_credential(legacy_blob)
+            self.assertEqual(writes[-1], (core.CRED_TARGET, core.CRED_USERNAME, legacy_blob))
+            with self.assertRaises(ValueError):
+                core.write_credential(b"")
+
+        with (
+            patch.object(core, "_cred_read_single", side_effect=OSError(5, "access denied")),
+            patch.object(core, "_cred_write_single") as mw,
+        ):
+            with self.assertRaises(OSError):
+                core.write_credential(legacy_blob)
+            mw.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,6 +52,8 @@ DEFAULT_PROXY_URL = f"http://127.0.0.1:{DEFAULT_RELAY_PROXY_PORT}"
 OPTION_A_CACHE_ONLY = False
 CRED_TARGET = "gemini:antigravity"
 CRED_USERNAME = "antigravity"
+CRED_TARGET_UNIFIED = "gemini:antigravity-unified"
+CRED_USERNAME_UNIFIED = "antigravity-unified"
 CRED_TYPE_GENERIC = 1
 CRED_PERSIST_LOCAL_MACHINE = 2
 CRYPTPROTECT_UI_FORBIDDEN = 0x1
@@ -396,7 +398,7 @@ _advapi32.CredFree.argtypes = [ctypes.c_void_p]
 _advapi32.CredFree.restype = None
 
 
-def read_credential(target: str = CRED_TARGET) -> bytes | None:
+def _cred_read_single(target: str) -> bytes | None:
     pcred = ctypes.POINTER(_CREDENTIALW)()
     if not _advapi32.CredReadW(target, CRED_TYPE_GENERIC, 0, ctypes.byref(pcred)):
         err = ctypes.get_last_error()
@@ -412,14 +414,12 @@ def read_credential(target: str = CRED_TARGET) -> bytes | None:
         _advapi32.CredFree(pcred)
 
 
-def write_credential(
+def _cred_write_single(
     blob: bytes,
-    target: str = CRED_TARGET,
-    username: str = CRED_USERNAME,
+    target: str,
+    username: str,
     persist: int = CRED_PERSIST_LOCAL_MACHINE,
 ) -> None:
-    if not blob:
-        raise ValueError("Refusing to write empty credential blob")
     buf = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob)
     cred = _CREDENTIALW()
     cred.Flags = 0
@@ -438,13 +438,61 @@ def write_credential(
         raise OSError(err, f"CredWriteW failed (err={err})")
 
 
-def delete_credential(target: str = CRED_TARGET) -> bool:
+def _cred_delete_single(target: str) -> bool:
     if _advapi32.CredDeleteW(target, CRED_TYPE_GENERIC, 0):
         return True
     err = ctypes.get_last_error()
     if err == 1168:  # ERROR_NOT_FOUND
         return False
     raise OSError(err, f"CredDeleteW failed (err={err})")
+
+
+def _resolve_cred_write_target(blob: bytes) -> tuple[str, str]:
+    """Pick gemini:antigravity-unified when active or indicated by blob, else legacy gemini:antigravity."""
+    if _cred_read_single(CRED_TARGET_UNIFIED) is not None:
+        return (CRED_TARGET_UNIFIED, CRED_USERNAME_UNIFIED)
+    try:
+        obj = json.loads(blob.decode("utf-8"))
+        if isinstance(obj, dict) and obj.get("unified") is True:
+            return (CRED_TARGET_UNIFIED, CRED_USERNAME_UNIFIED)
+    except Exception:
+        pass
+    return (CRED_TARGET, CRED_USERNAME)
+
+
+def read_credential(target: str | None = None) -> bytes | None:
+    if target is not None:
+        return _cred_read_single(target)
+    # Antigravity 2.43+ uses gemini:antigravity-unified; fall back to legacy gemini:antigravity.
+    unified = _cred_read_single(CRED_TARGET_UNIFIED)
+    if unified is not None:
+        return unified
+    return _cred_read_single(CRED_TARGET)
+
+
+def write_credential(
+    blob: bytes,
+    target: str | None = None,
+    username: str | None = None,
+    persist: int = CRED_PERSIST_LOCAL_MACHINE,
+) -> None:
+    if not blob:
+        raise ValueError("Refusing to write empty credential blob")
+    if target is not None:
+        eff_target = target
+        eff_user = username if username is not None else CRED_USERNAME
+    else:
+        eff_target, auto_user = _resolve_cred_write_target(blob)
+        eff_user = username if username is not None else auto_user
+    _cred_write_single(blob, eff_target, eff_user, persist)
+
+
+def delete_credential(target: str | None = None) -> bool:
+    if target is not None:
+        return _cred_delete_single(target)
+    del_unified = _cred_delete_single(CRED_TARGET_UNIFIED)
+    del_legacy = _cred_delete_single(CRED_TARGET)
+    return bool(del_unified or del_legacy)
 
 
 def validate_credential_blob(blob: bytes | None) -> tuple[bool, dict[str, Any] | None, str]:
