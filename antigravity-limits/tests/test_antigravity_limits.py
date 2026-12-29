@@ -815,6 +815,98 @@ class TestI18nAndSettingsMenu(unittest.TestCase):
                 core.write_credential(legacy_blob)
             mw.assert_not_called()
 
+    def test_oauth_client_mismatch_unified_routing_and_403_fallback(self) -> None:
+        import urllib.error
+
+        self.assertEqual(
+            core.classify_error('401 {"error":"unauthorized_client","error_description":"secret"}'),
+            "Неверный OAuth-клиент",
+        )
+        self.assertEqual(core.classify_error('401 {"error":"invalid_client"}'), "Неверный OAuth-клиент")
+        self.assertEqual(core.translate_backend_message("Неверный OAuth-клиент", "en"), "OAuth client mismatch")
+        self.assertEqual(
+            core.translate_backend_message("кэш (нет oauth_client_unified.json)", "en"),
+            "cached (no oauth_client_unified.json)",
+        )
+        self.assertEqual(
+            core._extract_oauth_error_code('{"error":"unauthorized_client","error_description":"leaked@x.com"}'),
+            "unauthorized_client",
+        )
+        self.assertEqual(core._extract_oauth_error_code('{"error":"ya29.super-secret-token"}'), "http_error")
+        self.assertEqual(core._extract_oauth_error_code("not-json"), "non_json")
+        self.assertEqual(core._extract_oauth_error_code(""), "empty")
+
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "oauth_client.json"), "w", encoding="utf-8") as f:
+                json.dump({"client_id": "leg-id", "client_secret": "leg-sec"}, f)
+            store = core.SlotStore(slots_root=td, protect_fn=lambda b: b, unprotect_fn=lambda b: b)
+            self.assertEqual(store.get_oauth_client_for_cred({"token": {"refresh_token": "x" * 20}}), ("leg-id", "leg-sec"))
+            self.assertIsNone(store.get_oauth_client_for_cred({"unified": True, "token": {"refresh_token": "x" * 20}}))
+
+            unified_blob = json.dumps({"unified": True, "token": {"refresh_token": "u" * 20}}).encode("utf-8")
+            store.save_slot_blob(1, unified_blob, set_active=False)
+            with patch.object(core, "query_slot_via_cloud") as mq:
+                st = core.query_slot(store, 1, is_active=False)
+                mq.assert_not_called()
+            self.assertEqual(st.error, "Нет oauth_client_unified.json")
+
+            with open(os.path.join(td, "oauth_client_unified.json"), "w", encoding="utf-8") as f:
+                json.dump({"client_id": "uni-id", "client_secret": "uni-sec"}, f)
+            with patch.object(core, "query_slot_via_cloud", return_value=(False, {}, "", "Неверный OAuth-клиент", None)) as mq:
+                st2 = core.query_slot(store, 1, is_active=False)
+                mq.assert_called_once()
+                self.assertEqual(mq.call_args.args[1], ("uni-id", "uni-sec"))
+                self.assertEqual(st2.error, "Неверный OAuth-клиент")
+
+        cred = {"unified": True, "id_token_email": "u@example.com", "token": {"refresh_token": "r" * 24}}
+        cached = {"gemini_weekly": core.LimitWindow(used_percent=12, window_kind="weekly", resets_at=1900000000, cached=True)}
+        calls = []
+
+        def fake_post(url, body, headers, proxy_url, timeout):
+            calls.append(url)
+            if url == core.OAUTH_TOKEN_URL:
+                return {"access_token": "at-test", "expires_in": 3600}
+            if url.endswith(":loadCodeAssist"):
+                return {"currentTier": {"name": "Antigravity"}}
+            if url.endswith(":retrieveUserQuota") or url.endswith(":retrieveUserQuotaSummary"):
+                raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+            if url.endswith(":fetchAvailableModels"):
+                return {
+                    "models": {
+                        "gemini-2.5-pro": {"quotaInfo": {"remainingFraction": 0.75, "resetTime": "2026-12-29T10:00:00Z"}},
+                        "gemini-3.1-flash-image": {"quotaInfo": {"remainingFraction": 0.1}},
+                    }
+                }
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        ok, wins, plan, err, rot = core.query_slot_via_cloud(
+            cred, ("cid", "csec"), cached_fallback=cached, port_check_fn=lambda h, p, t: True, http_post_fn=fake_post
+        )
+        self.assertTrue(ok)
+        self.assertEqual(err, "")
+        self.assertEqual(plan, "Antigravity")
+        self.assertIsNone(rot)
+        self.assertEqual(wins["gemini_5h"].used_percent, 25)
+        self.assertTrue(wins["gemini_weekly"].cached)
+        self.assertIsNone(wins["claude_5h"])
+        self.assertTrue(any(u.endswith(":fetchAvailableModels") for u in calls))
+
+        calls2 = []
+        core.clear_token_cache(core.fingerprint_from_cred(cred))
+
+        def fake_429(url, body, headers, proxy_url, timeout):
+            calls2.append(url)
+            if url == core.OAUTH_TOKEN_URL:
+                return {"access_token": "at-test-2", "expires_in": 3600}
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+
+        ok2, _w2, _p2, err2, _r2 = core.query_slot_via_cloud(
+            cred, ("cid", "csec"), port_check_fn=lambda h, p, t: True, http_post_fn=fake_429
+        )
+        self.assertFalse(ok2)
+        self.assertEqual(err2, "Превышен лимит запросов")
+        self.assertFalse(any(u.endswith(":fetchAvailableModels") for u in calls2))
+
 
 if __name__ == "__main__":
     unittest.main()

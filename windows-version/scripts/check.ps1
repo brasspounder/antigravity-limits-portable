@@ -139,6 +139,7 @@ function Assert-CleanPublishedBundle {
     $forbiddenExact = @(
         "credential.dpapi",
         "oauth_client.json",
+        "oauth_client_unified.json",
         "slots.json",
         "last_active_backup.dpapi",
         "pending_tx.json",

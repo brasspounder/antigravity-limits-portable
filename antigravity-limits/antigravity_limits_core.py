@@ -119,6 +119,7 @@ def normalize_language(lang: str | None) -> str:
 _BACKEND_MSG_EN = {
     "Ошибка чтения лимитов": "Failed to read rate limits",
     "Требуется повторный вход": "Sign-in required",
+    "Неверный OAuth-клиент": "OAuth client mismatch",
     "Превышен лимит запросов": "Rate limit exceeded",
     "Таймаут запроса лимитов": "Rate limit request timed out",
     "Прокси :8586 недоступен": "Proxy :8586 unavailable",
@@ -131,6 +132,8 @@ _BACKEND_MSG_EN = {
     "кэш (локальный режим)": "cached (local mode)",
     "Переключитесь для чтения лимитов": "Switch to read quotas",
     "Нет oauth_client.json": "No oauth_client.json",
+    "кэш (нет oauth_client_unified.json)": "cached (no oauth_client_unified.json)",
+    "Нет oauth_client_unified.json": "No oauth_client_unified.json",
     "Не удалось расшифровать слот": "Failed to decrypt slot",
     "не удалось сохранить обновлённый токен": "failed to save rotated token",
     "неделя Gemini из кэша": "Gemini weekly from cache",
@@ -175,6 +178,8 @@ def translate_backend_message(message: str, lang: str = DEFAULT_LANGUAGE) -> str
 
 def classify_error(message: str, fallback: str = "Ошибка чтения лимитов") -> str:
     low = (message or "").lower()
+    if any(k in low for k in ("unauthorized_client", "invalid_client")):
+        return "Неверный OAuth-клиент"
     if any(k in low for k in ("invalid_grant", "unauthorized", "401", "revoked", "unauthenticated", "expired")):
         return "Требуется повторный вход"
     if any(k in low for k in ("429", "rate limit", "too many requests", "resource_exhausted")):
@@ -807,6 +812,57 @@ def parse_ls_quota_summary(data: Any) -> dict[str, LimitWindow | None]:
     return result
 
 
+def parse_available_models_quota(
+    models_data: Any,
+    cached_fallback: dict[str, LimitWindow | None] | None = None,
+) -> dict[str, LimitWindow | None]:
+    """Extract worst 5h quota per model family from v1internal:fetchAvailableModels."""
+    result: dict[str, LimitWindow | None] = {
+        "gemini_5h": None,
+        "gemini_weekly": None,
+        "claude_5h": None,
+        "claude_weekly": None,
+    }
+    models = models_data.get("models") if isinstance(models_data, dict) else None
+    if isinstance(models, dict):
+        for raw_id, meta in models.items():
+            if not isinstance(meta, dict):
+                continue
+            qi = meta.get("quotaInfo")
+            if not isinstance(qi, dict):
+                continue
+            used = _fraction_to_used_percent(qi.get("remainingFraction"))
+            if used is None:
+                continue
+            model_id = str(raw_id or "").lower()
+            resets_at = _parse_iso_to_epoch(qi.get("resetTime"))
+            win = LimitWindow(used_percent=used, window_kind="5h", resets_at=resets_at, cached=False)
+            if model_id.startswith("gemini-") and "image" not in model_id:
+                cur = result["gemini_5h"]
+                if cur is None or win.used_percent > cur.used_percent or (
+                    win.used_percent == cur.used_percent and cur.resets_at is None and win.resets_at is not None
+                ):
+                    result["gemini_5h"] = win
+            elif model_id.startswith("claude-"):
+                cur = result["claude_5h"]
+                if cur is None or win.used_percent > cur.used_percent or (
+                    win.used_percent == cur.used_percent and cur.resets_at is None and win.resets_at is not None
+                ):
+                    result["claude_5h"] = win
+    if cached_fallback:
+        for k in ("gemini_5h", "gemini_weekly", "claude_5h", "claude_weekly"):
+            if result[k] is None and cached_fallback.get(k) is not None:
+                c = cached_fallback[k]
+                if c is not None:
+                    result[k] = LimitWindow(
+                        used_percent=c.used_percent,
+                        window_kind=c.window_kind,
+                        resets_at=c.resets_at,
+                        cached=True,
+                    )
+    return result
+
+
 def parse_cloud_quota(
     buckets_data: Any,
     summary_data: Any = None,
@@ -953,6 +1009,10 @@ class SlotStore:
     @property
     def oauth_client_path(self) -> str:
         return os.path.join(self.slots_root, "oauth_client.json")
+
+    @property
+    def oauth_client_unified_path(self) -> str:
+        return os.path.join(self.slots_root, "oauth_client_unified.json")
 
     @property
     def switch_lock_path(self) -> str:
@@ -1460,11 +1520,12 @@ class SlotStore:
                 for k in ("gemini_5h", "gemini_weekly", "claude_5h", "claude_weekly")
             }
 
-    def get_oauth_client_config(self) -> tuple[str, str] | None:
-        if not os.path.isfile(self.oauth_client_path):
+    @staticmethod
+    def _read_oauth_client_file(path: str) -> tuple[str, str] | None:
+        if not os.path.isfile(path):
             return None
         try:
-            with open(self.oauth_client_path, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             cid = str(data.get("client_id") or "").strip()
             csec = str(data.get("client_secret") or "").strip()
@@ -1473,6 +1534,17 @@ class SlotStore:
         except Exception:
             pass
         return None
+
+    def get_oauth_client_config(self) -> tuple[str, str] | None:
+        return self._read_oauth_client_file(self.oauth_client_path)
+
+    def get_oauth_client_unified_config(self) -> tuple[str, str] | None:
+        return self._read_oauth_client_file(self.oauth_client_unified_path)
+
+    def get_oauth_client_for_cred(self, cred_obj: dict[str, Any] | None) -> tuple[str, str] | None:
+        if isinstance(cred_obj, dict) and cred_obj.get("unified"):
+            return self.get_oauth_client_unified_config()
+        return self.get_oauth_client_config()
 
     def read_live_credential(self) -> bytes | None:
         return self._cred_read()
@@ -2026,6 +2098,33 @@ def _proxy_post(
         conn.close()
 
 
+_OAUTH_ERROR_CODE_RE = re.compile(r"^[a-z0-9_]{1,40}$")
+_CLOUD_LOG_CTX = threading.local()
+
+
+def _extract_oauth_error_code(err_body: str) -> str:
+    """Return a strict allowlisted OAuth error enum (never raw body/description/tokens)."""
+    if not err_body:
+        return "empty"
+    try:
+        parsed = json.loads(err_body)
+    except Exception:
+        return "non_json"
+    if isinstance(parsed, dict):
+        raw_err = parsed.get("error")
+        if isinstance(raw_err, str):
+            code = raw_err.strip().lower()
+            if _OAUTH_ERROR_CODE_RE.fullmatch(code):
+                return code
+        elif isinstance(raw_err, dict):
+            raw_status = raw_err.get("status")
+            if isinstance(raw_status, str):
+                code = raw_status.strip().lower()
+                if _OAUTH_ERROR_CODE_RE.fullmatch(code):
+                    return code
+    return "http_error"
+
+
 def query_slot_via_cloud(
     cred_obj: dict[str, Any],
     oauth_cfg: tuple[str, str],
@@ -2082,6 +2181,8 @@ def query_slot_via_cloud(
             )
             at = str(t_resp.get("access_token") or "").strip()
             if not at:
+                _sid = getattr(_CLOUD_LOG_CTX, "slot_id", "?")
+                log_event(f"OAuth refresh slot={_sid} empty_access_token fp={fp[:8]}")
                 return False, cached_fallback or {}, "", "Требуется повторный вход", None
             expires_in = int(t_resp.get("expires_in") or 3600)
             access_token = at
@@ -2096,8 +2197,12 @@ def query_slot_via_cloud(
                 err_body = exc.read().decode("utf-8", errors="ignore")
             except Exception:
                 pass
+            _sid = getattr(_CLOUD_LOG_CTX, "slot_id", "?")
+            log_event(f"OAuth refresh slot={_sid} http={exc.code} code={_extract_oauth_error_code(err_body)} fp={fp[:8]}")
             return False, cached_fallback or {}, "", classify_error(f"{exc.code} {err_body}"), None
         except Exception as exc:
+            _sid = getattr(_CLOUD_LOG_CTX, "slot_id", "?")
+            log_event(f"OAuth refresh slot={_sid} err={type(exc).__name__} fp={fp[:8]}")
             return False, cached_fallback or {}, "", classify_error(str(exc)), None
 
     hdrs = {
@@ -2133,6 +2238,7 @@ def query_slot_via_cloud(
     buckets_data: dict[str, Any] = {}
     summary_data: dict[str, Any] = {}
     last_err = ""
+    got_403 = False
     try:
         buckets_data = http_post_fn(
             f"{CLOUD_CODE_BASE}/v1internal:retrieveUserQuota",
@@ -2144,6 +2250,8 @@ def query_slot_via_cloud(
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             clear_token_cache(fp)
+        elif exc.code == 403:
+            got_403 = True
         last_err = classify_error(f"{exc.code}")
     except Exception as exc:
         last_err = classify_error(str(exc))
@@ -2159,6 +2267,8 @@ def query_slot_via_cloud(
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             clear_token_cache(fp)
+        elif exc.code == 403:
+            got_403 = True
         if not last_err:
             last_err = classify_error(f"{exc.code}")
     except Exception as exc:
@@ -2167,6 +2277,29 @@ def query_slot_via_cloud(
 
     windows = parse_cloud_quota(buckets_data, summary_data=summary_data, cached_fallback=cached_fallback)
     has_fresh = any(v is not None and not v.cached for v in windows.values())
+    if not has_fresh and got_403:
+        # Unified/Vertex-only accounts get 403 SUBSCRIPTION_REQUIRED on retrieveUserQuota*
+        # while fetchAvailableModels still returns live per-model quotaInfo.
+        try:
+            models_data = http_post_fn(
+                f"{CLOUD_CODE_BASE}/v1internal:fetchAvailableModels",
+                b"{}",
+                hdrs,
+                proxy_url,
+                12.0,
+            )
+            fb_windows = parse_available_models_quota(models_data, cached_fallback=cached_fallback)
+            if any(v is not None and not v.cached for v in fb_windows.values()):
+                windows = fb_windows
+                has_fresh = True
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                clear_token_cache(fp)
+            if not last_err:
+                last_err = classify_error(f"{exc.code}")
+        except Exception as exc:
+            if not last_err:
+                last_err = classify_error(str(exc))
     if not has_fresh:
         return False, windows, plan_type, last_err or "Нет данных о лимитах", rotated_rt
     return True, windows, plan_type, "", rotated_rt
@@ -2239,8 +2372,9 @@ def query_slot(
         st.error = "" if st.has_any_window else (ls_err or "Переключитесь для чтения лимитов")
         return st
 
-    oauth_cfg = store.get_oauth_client_config()
-    if oauth_cfg is None:
+    oauth_cfg_legacy = store.get_oauth_client_config()
+    oauth_cfg_unified = store.get_oauth_client_unified_config()
+    if oauth_cfg_legacy is None and oauth_cfg_unified is None:
         st.gemini_5h = cached.get("gemini_5h")
         st.gemini_weekly = cached.get("gemini_weekly")
         st.claude_5h = cached.get("claude_5h")
@@ -2261,12 +2395,34 @@ def query_slot(
         st.error = verr
         return st
 
-    ok, wins, plan, err, rotated_rt = query_slot_via_cloud(
-        obj,
-        oauth_cfg,
-        proxy_url=proxy_url,
-        cached_fallback=cached,
-    )
+    is_unified_cred = bool(obj.get("unified"))
+    oauth_cfg = oauth_cfg_unified if is_unified_cred else oauth_cfg_legacy
+    if oauth_cfg is None:
+        missing_name = "oauth_client_unified.json" if is_unified_cred else "oauth_client.json"
+        st.gemini_5h = cached.get("gemini_5h")
+        st.gemini_weekly = cached.get("gemini_weekly")
+        st.claude_5h = cached.get("claude_5h")
+        st.claude_weekly = cached.get("claude_weekly")
+        st.source = "cache" if st.has_any_window else ""
+        st.note = f"кэш (нет {missing_name})" if st.has_any_window else ""
+        st.error = "" if st.has_any_window else (ls_err or f"Нет {missing_name}")
+        return st
+
+    prev_sid = getattr(_CLOUD_LOG_CTX, "slot_id", None)
+    _CLOUD_LOG_CTX.slot_id = slot_id
+    try:
+        ok, wins, plan, err, rotated_rt = query_slot_via_cloud(
+            obj,
+            oauth_cfg,
+            proxy_url=proxy_url,
+            cached_fallback=cached,
+        )
+    finally:
+        if prev_sid is None:
+            if hasattr(_CLOUD_LOG_CTX, "slot_id"):
+                del _CLOUD_LOG_CTX.slot_id
+        else:
+            _CLOUD_LOG_CTX.slot_id = prev_sid
     rotation_note = ""
     if rotated_rt:
         try:
